@@ -1,0 +1,33 @@
+# pose settings
+map_frame: map # the base frame_id of fiducial_pose
+base_frame: base_footprint # the child_frame_id of fiducial_pose
+pose_publish_rate: 20 # pose publish rate (Hz)
+covariance_diagonal: [] # override covariance when publish to fiducial_pose
+
+fiducial_len: 0.14 # length of marker, just for drawing fiducials
+
+# optimization settings
+use_fiducial_area_as_weight: false
+weighting_scale: 1e9
+systematic_error: 0.01
+multi_error_theshold: -1 # never use
+
+# tf settings
+publish_tf: true # publish as tf (from map_frame to base_frame)
+odom_frame: odom
+publish_6dof_pose: false
+tf_publish_interval: 1.0
+future_date_transforms: 0.1
+
+# map settings
+initial_map_file: ""
+map_file: $HOME/.ros/slam/map.txt
+read_only_map: false
+
+# topics
+# fiducial_transforms: sub, fiducial_msgs/FiducialTransformArray, poses from camera to each markers
+# fiducial_pose: pub, geometry_msgs/PoseWithCovarianceStamped, robot pose from map_frame to base_frame
+# fiducials: pub, visualization_msgs/Marker, visualization markers for fiducial map
+# fiducial_map: pub, fiducial_msgs/FiducialMapEntryArray, fiducial map
+# clear_map: server, std_srvs/Empty
+# add_fiducial: server, fiducial_slam/AddFiducial

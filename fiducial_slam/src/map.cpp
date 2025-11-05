@@ -75,7 +75,7 @@ Fiducial::Fiducial(int id, const tf2::Stamped<TransformWithVariance> &pose) {
 
 // Constructor for map
 
-Map::Map(ros::NodeHandle &nh) : tfBuffer(ros::Duration(30.0)) {
+Map::Map(ros::NodeHandle &nh, ros::NodeHandle &pnh) : tfBuffer(ros::Duration(30.0)) {
     frameNum = 0;
     initialFrameNum = 0;
     originFid = -1;
@@ -86,26 +86,25 @@ Map::Map(ros::NodeHandle &nh) : tfBuffer(ros::Duration(30.0)) {
     listener = std::make_unique<tf2_ros::TransformListener>(tfBuffer);
 
     robotPosePub =
-        ros::Publisher(nh.advertise<geometry_msgs::PoseWithCovarianceStamped>("/fiducial_pose", 1));
-    cameraPosePub = ros::Publisher(
-        nh.advertise<geometry_msgs::PoseWithCovarianceStamped>("/fiducial_slam/camera_pose", 1));
+        ros::Publisher(nh.advertise<geometry_msgs::PoseWithCovarianceStamped>("fiducial_pose", 1));
 
-    markerPub = ros::Publisher(nh.advertise<visualization_msgs::Marker>("/fiducials", 100));
-    mapPub = ros::Publisher(nh.advertise<fiducial_msgs::FiducialMapEntryArray>("/fiducial_map", 1));
+    markerPub = ros::Publisher(nh.advertise<visualization_msgs::Marker>("fiducials", 100));
+    mapPub = ros::Publisher(nh.advertise<fiducial_msgs::FiducialMapEntryArray>("fiducial_map", 1));
 
     clearSrv = nh.advertiseService("clear_map", &Map::clearCallback, this);
     addSrv = nh.advertiseService("add_fiducial", &Map::addFiducialCallback, this);
 
-    nh.param<std::string>("map_frame", mapFrame, "map");
-    nh.param<std::string>("odom_frame", odomFrame, "odom");
-    nh.param<std::string>("base_frame", baseFrame, "base_footprint");
+    pnh.param<std::string>("map_frame", mapFrame, "map");
+    pnh.param<std::string>("odom_frame", odomFrame, "odom");
+    pnh.param<std::string>("base_frame", baseFrame, "base_footprint");
 
-    nh.param<float>("tf_publish_interval", tfPublishInterval, 1.0);
-    nh.param<bool>("publish_tf", publishPoseTf, true);
-    nh.param<double>("systematic_error", systematic_error, 0.01);
-    nh.param<double>("future_date_transforms", future_date_transforms, 0.1);
-    nh.param<bool>("publish_6dof_pose", publish_6dof_pose, false);
-    nh.param<bool>("read_only_map", readOnly, false);
+    pnh.param<float>("tf_publish_interval", tfPublishInterval, 1.0);
+    pnh.param<bool>("publish_tf", publishPoseTf, true);
+    pnh.param<double>("systematic_error", systematic_error, 0.01);
+    pnh.param<double>("future_date_transforms", future_date_transforms, 0.1);
+    pnh.param<bool>("publish_6dof_pose", publish_6dof_pose, false);
+    pnh.param<bool>("read_only_map", readOnly, false);
+    pnh.param<double>("fiducial_len", fiducial_len, 0.14);
 
     std::fill(covarianceDiagonal.begin(), covarianceDiagonal.end(), 0);
     overridePublishedCovariance = nh.getParam("covariance_diagonal", covarianceDiagonal);
@@ -126,9 +125,9 @@ Map::Map(ros::NodeHandle &nh) : tfBuffer(ros::Duration(30.0)) {
 
     // threshold of object error for using multi-fidicial pose
     // set -ve to never use
-    nh.param<double>("multi_error_theshold", multiErrorThreshold, -1);
+    pnh.param<double>("multi_error_theshold", multiErrorThreshold, -1);
 
-    nh.param<std::string>("map_file", mapFilename,
+    pnh.param<std::string>("map_file", mapFilename,
                           std::string(getenv("HOME")) + "/.ros/slam/map.txt");
 
     boost::filesystem::path mapPath(mapFilename);
@@ -136,7 +135,7 @@ Map::Map(ros::NodeHandle &nh) : tfBuffer(ros::Duration(30.0)) {
     boost::filesystem::create_directories(dir);
 
     std::string initialMap;
-    nh.param<std::string>("initial_map_file", initialMap, "");
+    pnh.param<std::string>("initial_map_file", initialMap, "");
 
     if (!initialMap.empty()) {
         loadMap(initialMap);
@@ -236,7 +235,7 @@ bool Map::lookupTransform(const std::string &from, const std::string &to, const 
         tf2::fromMsg(transform.transform, T);
         return true;
     } catch (tf2::TransformException &ex) {
-        ROS_WARN("%s", ex.what());
+        ROS_WARN("fail to lookup transform %s -> %s: %s", from.c_str(), to.c_str(), ex.what());
         return false;
     }
 }
@@ -679,9 +678,9 @@ void Map::publishMarker(Fiducial &fid) {
     marker.action = visualization_msgs::Marker::ADD;
     toMsg(fid.pose.transform, marker.pose);
 
-    marker.scale.x = 0.15;
-    marker.scale.y = 0.15;
-    marker.scale.z = 0.01;
+    marker.scale.x = fiducial_len / 2.0;
+    marker.scale.y = fiducial_len / 2.0;
+    marker.scale.z = fiducial_len / 20.0;
     if (fid.visible) {
         marker.color.r = 1.0f;
         marker.color.g = 0.0f;
@@ -709,12 +708,11 @@ void Map::publishMarker(Fiducial &fid) {
     cylinder.color.a = 0.5f;
     cylinder.id = fid.id + 10000;
     cylinder.ns = "sigma";
-    cylinder.scale.x = cylinder.scale.y = std::max(std::sqrt(fid.pose.variance), 0.1);
-    cylinder.scale.z = 0.01;
-    cylinder.pose.position.x = marker.pose.position.x;
-    cylinder.pose.position.y = marker.pose.position.y;
-    cylinder.pose.position.z = marker.pose.position.z;
-    cylinder.pose.position.z += (marker.scale.z / 2.0) + 0.05;
+    double var = std::sqrt(fid.pose.variance);
+    if (std::isnan(var)) var = 100.0;
+    cylinder.scale.x = cylinder.scale.y = std::max(var, 0.001);
+    cylinder.scale.z = marker.scale.z * 1.5;
+    toMsg(fid.pose.transform, cylinder.pose);
     markerPub.publish(cylinder);
 
     // Text
@@ -724,11 +722,15 @@ void Map::publishMarker(Fiducial &fid) {
     text.header.frame_id = mapFrame;
     text.color.r = text.color.g = text.color.b = text.color.a = 1.0f;
     text.id = fid.id;
-    text.scale.x = text.scale.y = text.scale.z = 0.1;
+    text.scale.x = text.scale.y = text.scale.z = fiducial_len / 2.0;
     text.pose.position.x = marker.pose.position.x;
     text.pose.position.y = marker.pose.position.y;
     text.pose.position.z = marker.pose.position.z;
-    text.pose.position.z += (marker.scale.z / 2.0) + 0.1;
+    text.pose.position.z += fiducial_len / 2.0;
+    text.pose.orientation.w = 1.0;
+    text.pose.orientation.x = 0.0;
+    text.pose.orientation.y = 0.0;
+    text.pose.orientation.z = 0.0;
     text.id = fid.id + 30000;
     text.ns = "text";
     text.text = std::to_string(fid.id);
@@ -745,10 +747,14 @@ void Map::publishMarker(Fiducial &fid) {
     links.color.a = 1.0f;
     links.id = fid.id + 40000;
     links.ns = "links";
-    links.scale.x = links.scale.y = links.scale.z = 0.02;
+    links.scale.x = links.scale.y = links.scale.z = fiducial_len / 10.0;
     links.pose.position.x = 0;
     links.pose.position.y = 0;
     links.pose.position.z = 0;
+    links.pose.orientation.w = 1.0;
+    links.pose.orientation.x = 0.0;
+    links.pose.orientation.y = 0.0;
+    links.pose.orientation.z = 0.0;
 
     geometry_msgs::Point gp0, gp1;
     tf2::Vector3 p0 = fid.pose.transform.getOrigin();
@@ -756,7 +762,6 @@ void Map::publishMarker(Fiducial &fid) {
     gp0.y = p0.y();
     gp0.z = p0.z();
 
-    std::map<int, int>::iterator lit;
     for (const auto linked_fid : fid.links) {
         // only draw links in one direction
         if (fid.id < linked_fid) {
@@ -771,7 +776,9 @@ void Map::publishMarker(Fiducial &fid) {
         }
     }
 
-    markerPub.publish(links);
+    if (links.points.size() > 0) {
+        markerPub.publish(links);
+    }
 }
 
 // Publish a line marker between two points

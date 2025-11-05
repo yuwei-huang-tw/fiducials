@@ -1,0 +1,26 @@
+# fiducial settings
+dictionary: 7 # the dictionary number of ArUco to detect, possible value: https://docs.opencv.org/3.4/dc/df7/dictionary_8hpp.html
+fiducial_len: 0.14 # the length of the marker
+ignore_fiducials: "" # the ID of marker to ignore, comma separated list of individual fiducial ids or ranges, e.g. "1,4,8,9-12,30-40"
+fiducial_len_override: "" # the specific length of each marker, comma separated list of "size: id" or "size: range", e.g. "200.0: 12, 300.0: 200-300"
+
+# debug settings
+verbose: false # print debug info during processing
+publish_images: true # publish track image (draw detected and rejected markers, draw axes of markers)
+
+# process settings
+do_pose_estimation: true # do pose estimation for each marker
+publish_fiducial_tf: true # publish tf from camera frame to marker frame (fiducial_{ID})
+vis_msgs: false # If true, pose estimation will be published with ROS standard vision_msgs
+
+# detector parameters
+# adaptiveThreshConstant, etc.
+
+# topics
+# camera: sub, sensor_msgs/Image, the image for detecting markers
+# camera_info: sub, sensor_msgs/CameraInfo, to obtain camera parameters (K, D), and the frame_id of camera will be extracted from it
+# ignore_fiducials: sub, std_msgs/String, to update ignore_fiducials
+# enable_detections: server, std_srvs/SetBool, to turn on/off detection
+# fiducial_images: pub, sensor_msgs/Image, the track image
+# fiducial_vertices: pub, fiducial_msgs/FiducialArray, detected markers
+# fiducial_transforms: pub, fiducial_msgs/FiducialTransformArray or vision_msgs/Detection2DArray, poses from camera to each markers

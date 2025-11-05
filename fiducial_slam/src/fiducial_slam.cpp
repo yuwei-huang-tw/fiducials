@@ -73,7 +73,7 @@ private:
 public:
     Map fiducialMap;
     int pose_publish_rate;
-    FiducialSlam(ros::NodeHandle &nh);
+    FiducialSlam(ros::NodeHandle &nh, ros::NodeHandle &pnh);
 };
 
 void FiducialSlam::transformCallback(const fiducial_msgs::FiducialTransformArray::ConstPtr &msg) {
@@ -104,18 +104,18 @@ void FiducialSlam::transformCallback(const fiducial_msgs::FiducialTransformArray
     fiducialMap.update(observations, msg->header.stamp);
 }
 
-FiducialSlam::FiducialSlam(ros::NodeHandle &nh) : fiducialMap(nh) {
+FiducialSlam::FiducialSlam(ros::NodeHandle &nh, ros::NodeHandle &pnh) : fiducialMap(nh, pnh) {
 
     // If set, use the fiducial area in pixels^2 as an indication of the
     // 'goodness' of it. This will favor fiducials that are close to the
     // camera and center of the image. The reciprical of the area is actually
     // used, in place of reprojection error as the estimate's variance
-    nh.param<bool>("use_fiducial_area_as_weight", use_fiducial_area_as_weight, false);
+    pnh.param<bool>("use_fiducial_area_as_weight", use_fiducial_area_as_weight, false);
     // Scaling factor for weighing
-    nh.param<double>("weighting_scale", weighting_scale, 1e9);
-    nh.param<int>("pose_publish_rate", pose_publish_rate, 20);
+    pnh.param<double>("weighting_scale", weighting_scale, 1e9);
+    pnh.param<int>("pose_publish_rate", pose_publish_rate, 20);
 
-    ft_sub = nh.subscribe("/fiducial_transforms", 1, &FiducialSlam::transformCallback, this);
+    ft_sub = nh.subscribe("fiducial_transforms", 1, &FiducialSlam::transformCallback, this);
 
     ROS_INFO("Fiducial Slam ready");
 }
@@ -130,9 +130,10 @@ void mySigintHandler(int sig) {
 
 int main(int argc, char **argv) {
     ros::init(argc, argv, "fiducial_slam", ros::init_options::NoSigintHandler);
-    ros::NodeHandle nh("~");
+    ros::NodeHandle nh;
+    ros::NodeHandle pnh("~");
 
-    node = std::make_unique<FiducialSlam>(nh);
+    node = std::make_unique<FiducialSlam>(nh, pnh);
     signal(SIGINT, mySigintHandler);
 
     ros::Rate r(node->pose_publish_rate);

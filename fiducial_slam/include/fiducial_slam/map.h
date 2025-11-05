@@ -115,6 +115,8 @@ public:
     bool publish_6dof_pose;
     double multiErrorThreshold;
 
+    double fiducial_len;
+
     bool isInitializingMap;
     bool readOnly;
     int frameNum;
@@ -133,7 +135,7 @@ public:
     std::map<int, Fiducial> fiducials;
     int fiducialToAdd;
 
-    Map(ros::NodeHandle &nh);
+    Map(ros::NodeHandle &nh, ros::NodeHandle &pnh);
     void update();
     void update(std::vector<Observation> &obs, const ros::Time &time);
     void autoInit(const std::vector<Observation> &obs, const ros::Time &time);
