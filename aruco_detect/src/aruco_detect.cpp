@@ -73,6 +73,8 @@ using namespace cv;
 
 typedef boost::shared_ptr< fiducial_msgs::FiducialArray const> FiducialArrayConstPtr;
 
+enum class CameraDistortionModel { Unknown, PlumbBob, Fisheye };
+
 class FiducialsNode {
   private:
     ros::Publisher vertices_pub;
@@ -102,6 +104,7 @@ class FiducialsNode {
     vector <int> ids;
     cv_bridge::CvImagePtr cv_ptr;
 
+    CameraDistortionModel cameraDistortionModel;
     cv::Mat cameraMatrix;
     cv::Mat distortionCoeffs;
     int frameNum;
@@ -122,6 +125,7 @@ class FiducialsNode {
     void handleIgnoreString(const std::string& str);
 
     void estimatePoseSingleMarkers(float markerLength,
+                                   CameraDistortionModel distortionModel,
                                    const cv::Mat &cameraMatrix,
                                    const cv::Mat &distCoeffs,
                                    vector<Vec3d>& rvecs, vector<Vec3d>& tvecs,
@@ -144,6 +148,31 @@ class FiducialsNode {
     FiducialsNode();
 };
 
+
+static void drawAxis(
+    Mat& image,
+    CameraDistortionModel distortionModel,
+    const Mat& cameraMatrix, const Mat& distortionCoeffs,
+    const Vec3d& rvec, const Vec3d& tvec,
+    float axis_len
+) {
+    if (distortionModel == CameraDistortionModel::PlumbBob) {
+        aruco::drawAxis(image, cameraMatrix, distortionCoeffs,
+                        rvec, tvec, axis_len);
+    } else if (distortionModel == CameraDistortionModel::Fisheye) {
+        vector<Point3f> objPoints {
+            Point3f(0.0f, 0.0f, 0.0f),
+            Point3f(axis_len, 0.0f, 0.0f),
+            Point3f(0.0f, axis_len, 0.0f),
+            Point3f(0.0f, 0.0f, axis_len),
+        };
+        vector<Point2f> points;
+        cv::fisheye::projectPoints(objPoints, points, rvec, tvec, cameraMatrix, distortionCoeffs, 0.0, cv::noArray());
+        cv::line(image, points[0], points[1], Scalar(0, 0, 255), 3);
+        cv::line(image, points[0], points[2], Scalar(0, 255, 0), 3);
+        cv::line(image, points[0], points[3], Scalar(255, 0, 0), 3);
+    }
+}
 
 /**
   * @brief Return object points for the system centered in a single marker, given the marker length
@@ -202,13 +231,23 @@ static double calcFiducialArea(const std::vector<cv::Point2f> &pts)
 // estimate reprojection error
 static double getReprojectionError(const vector<Point3f> &objectPoints,
                             const vector<Point2f> &imagePoints,
+                            CameraDistortionModel distortionModel,
                             const Mat &cameraMatrix, const Mat  &distCoeffs,
                             const Vec3d &rvec, const Vec3d &tvec) {
 
     vector<Point2f> projectedPoints;
 
-    cv::projectPoints(objectPoints, rvec, tvec, cameraMatrix,
-                      distCoeffs, projectedPoints);
+    if (distortionModel == CameraDistortionModel::PlumbBob) {
+        cv::projectPoints(objectPoints, rvec, tvec, cameraMatrix,
+                          distCoeffs, projectedPoints);
+    }
+    else if (distortionModel == CameraDistortionModel::Fisheye) {
+        cv::fisheye::projectPoints(objectPoints, projectedPoints, rvec, tvec,
+                                   cameraMatrix, distCoeffs);
+    }
+    else if (distortionModel == CameraDistortionModel::Unknown) {
+        return NAN;
+    }
 
     // calculate RMS image error
     double totalError = 0.0;
@@ -221,6 +260,7 @@ static double getReprojectionError(const vector<Point3f> &objectPoints,
 }
 
 void FiducialsNode::estimatePoseSingleMarkers(float markerLength,
+                                CameraDistortionModel distortionModel,
                                 const cv::Mat &cameraMatrix,
                                 const cv::Mat &distCoeffs,
                                 vector<Vec3d>& rvecs, vector<Vec3d>& tvecs,
@@ -244,11 +284,20 @@ void FiducialsNode::estimatePoseSingleMarkers(float markerLength,
        }
 
        getSingleMarkerObjectPoints(fiducialSize, markerObjPoints);
-       cv::solvePnP(markerObjPoints, corners[i], cameraMatrix, distCoeffs,
-                    rvecs[i], tvecs[i]);
+       if (distortionModel == CameraDistortionModel::PlumbBob) {
+            cv::solvePnP(markerObjPoints, corners[i], cameraMatrix, distCoeffs,
+                        rvecs[i], tvecs[i]);
+       }
+       else if (distortionModel == CameraDistortionModel::Fisheye) {
+            std::vector<Point2f> corner_;
+            cv::fisheye::undistortPoints(corners[i], corner_, cameraMatrix, distCoeffs);
+            cv::solvePnP(markerObjPoints, corner_, cv::Matx33d::eye(), cv::noArray(),
+                        rvecs[i], tvecs[i]);
+       }
 
        reprojectionError[i] =
           getReprojectionError(markerObjPoints, corners[i],
+                               distortionModel,
                                cameraMatrix, distCoeffs,
                                rvecs[i], tvecs[i]);
     }
@@ -317,8 +366,20 @@ void FiducialsNode::camInfoCallback(const sensor_msgs::CameraInfo::ConstPtr& msg
             }
         }
 
-        for (int i=0; i<5; i++) {
+        distortionCoeffs = cv::Mat::zeros(1, msg->D.size(), CV_64F);
+        for (int i=0; i<msg->D.size(); i++) {
             distortionCoeffs.at<double>(0,i) = msg->D[i];
+        }
+        
+        if (msg->distortion_model == "plumb_bob") {
+            cameraDistortionModel = CameraDistortionModel::PlumbBob;
+        }
+        else if (msg->distortion_model == "fisheye") {
+            cameraDistortionModel = CameraDistortionModel::Fisheye;
+        }
+        else {
+            ROS_ERROR_ONCE("camera distortion model is unknown: %s", msg->distortion_model.c_str());
+            return;
         }
 
         haveCamInfo = true;
@@ -432,14 +493,15 @@ void FiducialsNode::poseEstimateCallback(const FiducialArrayConstPtr & msg)
 
             vector <double>reprojectionError;
             estimatePoseSingleMarkers((float)fiducial_len,
+                                      cameraDistortionModel,
                                       cameraMatrix, distortionCoeffs,
                                       rvecs, tvecs,
                                       reprojectionError);
 
             for (size_t i=0; i<ids.size(); i++) {
                 if (publish_images) {
-                    aruco::drawAxis(cv_ptr->image, cameraMatrix, distortionCoeffs,
-                                    rvecs[i], tvecs[i], (float)fiducial_len);
+                    drawAxis(cv_ptr->image, cameraDistortionModel, cameraMatrix, distortionCoeffs,
+                             rvecs[i], tvecs[i], (float)fiducial_len);
                 }
                 if(verbose){
                     ROS_INFO("Detected id %d T %.2f %.2f %.2f R %.2f %.2f %.2f", ids[i],
@@ -607,6 +669,8 @@ FiducialsNode::FiducialsNode() : nh(), pnh("~"), it(nh)
 {
     frameNum = 0;
     prev_detected_count = -1;
+
+    cameraDistortionModel = CameraDistortionModel::Unknown;
 
     // Camera intrinsics
     cameraMatrix = cv::Mat::zeros(3, 3, CV_64F);
