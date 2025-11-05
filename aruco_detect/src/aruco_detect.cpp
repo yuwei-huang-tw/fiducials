@@ -347,12 +347,14 @@ void FiducialsNode::imageCallback(const sensor_msgs::ImageConstPtr & msg)
     try {
         cv_ptr = cv_bridge::toCvCopy(msg, sensor_msgs::image_encodings::BGR8);
 
-        aruco::detectMarkers(cv_ptr->image, dictionary, corners, ids, detectorParams);
+        std::vector<std::vector<cv::Point2f>> rejectedImgPoints;
+
+        aruco::detectMarkers(cv_ptr->image, dictionary, corners, ids, detectorParams, rejectedImgPoints);
 
         int detected_count = (int)ids.size();
         if(verbose || detected_count != prev_detected_count){
             prev_detected_count = detected_count;
-            ROS_INFO("Detected %d markers", detected_count);
+            ROS_INFO("Detected %d markers, rejected %d markers", detected_count, (int)rejectedImgPoints.size());
         }
 
         for (size_t i=0; i<ids.size(); i++) {
@@ -378,12 +380,19 @@ void FiducialsNode::imageCallback(const sensor_msgs::ImageConstPtr & msg)
 
         vertices_pub.publish(fva);
 
-        if(ids.size() > 0) {
-            aruco::drawDetectedMarkers(cv_ptr->image, corners, ids);
-        }
-
         if (publish_images) {
-            image_pub.publish(cv_ptr->toImageMsg());
+            for (size_t i = 0; i < rejectedImgPoints.size(); ++i) {
+                for (size_t j = 0; j < rejectedImgPoints[i].size(); ++j) {
+                    size_t j_ = (j + 1) % rejectedImgPoints[i].size();
+                    cv::line(cv_ptr->image, rejectedImgPoints[i][j], rejectedImgPoints[i][j_], cv::Scalar(0, 0, 255), 1);
+                }
+                for (const auto& point : rejectedImgPoints[i]) {
+                    cv::circle(cv_ptr->image, point, 3, cv::Scalar(0, 0, 255), -1);
+                }
+            }
+            if (ids.size() > 0) {
+                aruco::drawDetectedMarkers(cv_ptr->image, corners, ids);
+            }
         }
     }
     catch(cv_bridge::Exception & e) {
@@ -428,8 +437,10 @@ void FiducialsNode::poseEstimateCallback(const FiducialArrayConstPtr & msg)
                                       reprojectionError);
 
             for (size_t i=0; i<ids.size(); i++) {
-                aruco::drawAxis(cv_ptr->image, cameraMatrix, distortionCoeffs,
-                                rvecs[i], tvecs[i], (float)fiducial_len);
+                if (publish_images) {
+                    aruco::drawAxis(cv_ptr->image, cameraMatrix, distortionCoeffs,
+                                    rvecs[i], tvecs[i], (float)fiducial_len);
+                }
                 if(verbose){
                     ROS_INFO("Detected id %d T %.2f %.2f %.2f R %.2f %.2f %.2f", ids[i],
                          tvecs[i][0], tvecs[i][1], tvecs[i][2],
@@ -535,6 +546,10 @@ void FiducialsNode::poseEstimateCallback(const FiducialArrayConstPtr & msg)
         pose_pub.publish(vma);
     else 
         pose_pub.publish(fta);
+
+    if (publish_images) {
+        image_pub.publish(cv_ptr->toImageMsg());
+    }
 }
 
 void FiducialsNode::handleIgnoreString(const std::string& str)
