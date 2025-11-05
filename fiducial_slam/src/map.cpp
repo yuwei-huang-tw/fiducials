@@ -210,7 +210,6 @@ void Map::updateMap(const std::vector<Observation> &obs, const ros::Time &time,
         f.visible = true;
         if (f.pose.variance != 0) {
             f.update(T_mapFid);
-            f.numObs++;
         }
 
         for (const Observation &observation : obs) {
@@ -552,7 +551,7 @@ bool Map::saveMap(std::string filename) {
         double rx, ry, rz;
         f.pose.transform.getBasis().getRPY(rx, ry, rz);
 
-        fprintf(fp, "%d %lf %lf %lf %lf %lf %lf %lf %d", f.id, trans.x(), trans.y(), trans.z(),
+        fprintf(fp, "%d %lf %lf %lf %lf %lf %lf %.15lf %d", f.id, trans.x(), trans.y(), trans.z(),
                 rad2deg(rx), rad2deg(ry), rad2deg(rz), f.pose.variance, f.numObs);
 
         for (const auto linked_fid : f.links) {

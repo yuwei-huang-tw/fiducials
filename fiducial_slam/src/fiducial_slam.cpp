@@ -123,7 +123,7 @@ FiducialSlam::FiducialSlam(ros::NodeHandle &nh, ros::NodeHandle &pnh) : fiducial
 auto node = unique_ptr<FiducialSlam>(nullptr);
 
 void mySigintHandler(int sig) {
-    if (node != nullptr) node->fiducialMap.saveMap();
+    if (node != nullptr && !node->fiducialMap.readOnly) node->fiducialMap.saveMap();
 
     ros::shutdown();
 }
